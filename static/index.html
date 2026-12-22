@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Koma Studio — Script to 9:16 Anime Video</title>
+  <meta name="description" content="Turn any story script into a vertical 9:16 cel-shaded anime video storyboard and rendered MP4 with atmospheric motion, lighting arcs, and pluggable AI providers." />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23d6453d'/%3E%3Ctext x='16' y='22' font-family='sans-serif' font-size='18' font-weight='700' text-anchor='middle' fill='%23ffffff'%3EK%3C/text%3E%3C/svg%3E" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark">K</div>
+      <h1>Koma Studio</h1>
+      <span class="brand-sub">Script &rarr; 9:16 Anime Video</span>
+    </div>
+
+    <div class="topbar-controls">
+      <select id="projectSelect" class="project-select" aria-label="Active project"></select>
+      <button id="btnExportPrompts" class="btn">Prompt Pack</button>
+      <button id="btnProviders" class="btn">
+        <span class="status-dot" id="ffmpegDot"></span>
+        Providers
+      </button>
+    </div>
+  </header>
+
+  <main class="studio">
+    <!-- Left Pane: Script Input & Character Bible -->
+    <aside class="pane pane-script">
+      <div class="section-head">
+        <h2 class="section-title">Script</h2>
+        <span class="mono-meta" id="scriptWordCount">0 words</span>
+      </div>
+
+      <div class="field">
+        <label for="scriptTitle">Story Title</label>
+        <input id="scriptTitle" class="input" type="text" placeholder="e.g. Crimson Snow" />
+      </div>
+
+      <div class="field">
+        <label for="stylePreset">Visual Style Preset</label>
+        <select id="stylePreset" class="select"></select>
+      </div>
+
+      <div class="field">
+        <label for="scriptInput">Paste Script (scenes, dialogue, or prose)</label>
+        <textarea id="scriptInput" class="textarea" placeholder="SCENE 1 - Moonlit Arrival&#10;Beneath a full moon, a lone traveler walks through falling snow..."></textarea>
+      </div>
+
+      <div class="example-row" id="exampleChips"></div>
+
+      <label class="check-row">
+        <span>Use LLM Director (if API key configured)</span>
+        <input type="checkbox" id="useLlmToggle" />
+      </label>
+
+      <button id="btnParseScript" class="btn btn-primary">Generate Storyboard</button>
+
+      <div class="section-head" style="margin-top: 6px;">
+        <h2 class="section-title">Character Bible</h2>
+        <span class="mono-meta" id="charCount">0 locked</span>
+      </div>
+      <div id="charList" class="char-list"></div>
+    </aside>
+
+    <!-- Center Pane: Color Arc Timeline & Shot Cards -->
+    <section class="pane pane-board">
+      <div class="arc-header">
+        <div>
+          <h2 class="arc-title" id="boardTitle">Crimson Snow</h2>
+          <p class="arc-desc" id="boardSummary">Loading storyboard...</p>
+        </div>
+        <div class="arc-actions">
+          <button id="btnGenerateAllFrames" class="btn">Synthesize Missing Frames</button>
+          <button id="btnSaveProject" class="btn">Save Edits</button>
+        </div>
+      </div>
+
+      <div>
+        <div class="section-head" style="margin-bottom: 6px;">
+          <h3 class="section-title">Color &amp; Pacing Arc</h3>
+          <span class="mono-meta" id="totalRuntime">0.0s</span>
+        </div>
+        <div id="filmstrip" class="filmstrip" aria-label="Lighting arc timeline"></div>
+      </div>
+
+      <div id="shotList" class="shot-list"></div>
+    </section>
+
+    <!-- Right Pane: Vertical Monitor & Render Console -->
+    <aside class="pane pane-monitor">
+      <div class="section-head">
+        <h2 class="section-title">Screening Monitor</h2>
+        <span class="mono-meta" id="monitorMeta">9:16 &middot; 24 fps</span>
+      </div>
+
+      <div class="monitor-tabs">
+        <button id="tabPreview" class="tab-btn active" type="button">Live Preview</button>
+        <button id="tabMp4" class="tab-btn" type="button">Rendered MP4</button>
+      </div>
+
+      <div class="phone-stage">
+        <div class="phone-frame" id="phoneFrame">
+          <canvas id="previewCanvas" width="360" height="640"></canvas>
+          <video id="mp4Player" controls playsinline class="hidden"></video>
+          <div id="mp4Empty" class="preview-empty hidden">
+            No MP4 rendered for this project yet.<br />Click <strong>Render MP4 Video</strong> below to encode with FFmpeg.
+          </div>
+        </div>
+      </div>
+
+      <div id="previewControls" class="preview-overlay-controls">
+        <button id="btnPlayPause" class="btn btn-sm" type="button">Play</button>
+        <input id="scrubBar" class="scrub-bar" type="range" min="0" max="100" step="0.1" value="0" />
+        <span id="timecode" class="mono-meta">00:00</span>
+      </div>
+
+      <div class="render-box">
+        <div class="row-2">
+          <div class="field">
+            <label for="aspectSelect">Aspect Ratio</label>
+            <select id="aspectSelect" class="select">
+              <option value="9:16">9:16 Vertical</option>
+              <option value="16:9">16:9 Landscape</option>
+              <option value="1:1">1:1 Square</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="resSelect">Resolution</label>
+            <select id="resSelect" class="select">
+              <option value="720p">720p HD (fast)</option>
+              <option value="1080p">1080p Full HD</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="audioSelect">Audio Track</label>
+          <select id="audioSelect" class="select">
+            <option value="cinematic_ambience">Cinematic Ambience &amp; SFX</option>
+            <option value="voiceover_and_ambience">Voiceover (TTS) + Ambience</option>
+            <option value="voiceover_only">Voiceover (TTS) Only</option>
+            <option value="silent">Silent (Visual Only)</option>
+          </select>
+        </div>
+
+        <div class="field">
+          <label for="providerSelect">Visual Generation Provider</label>
+          <select id="providerSelect" class="select"></select>
+        </div>
+
+        <label class="check-row">
+          <span>Burn-in Captions (off matches reference)</span>
+          <input type="checkbox" id="captionsToggle" />
+        </label>
+
+        <button id="btnRenderMp4" class="btn btn-amber">Render MP4 Video</button>
+
+        <div id="renderProgressWrap" class="hidden">
+          <div class="progress-track">
+            <div id="renderProgressFill" class="progress-fill"></div>
+          </div>
+          <div id="renderStatusMsg" class="render-msg" style="margin-top: 6px;">Preparing...</div>
+        </div>
+
+        <a id="btnDownloadMp4" class="btn hidden" download>Download MP4</a>
+      </div>
+    </aside>
+  </main>
+
+  <!-- Providers Modal -->
+  <div id="providersModal" class="modal-backdrop" role="dialog" aria-modal="true">
+    <div class="modal">
+      <div class="modal-head">
+        <h2>Connected &amp; Pluggable Providers</h2>
+        <button class="btn btn-sm btn-ghost" data-close="providersModal">Close</button>
+      </div>
+      <p style="margin: 0; font-size: 12.5px; color: var(--ink-muted);">
+        Offline atmospheric synthesis and FFmpeg MP4 rendering work out of the box. To generate new photoreal anime frames or clips via external AI APIs, add keys to <code>anime-video-studio/.env</code> and restart the server.
+      </p>
+      <div id="providersList"></div>
+    </div>
+  </div>
+
+  <!-- Prompt Pack Modal -->
+  <div id="promptModal" class="modal-backdrop" role="dialog" aria-modal="true">
+    <div class="modal">
+      <div class="modal-head">
+        <h2>External Video Prompt Pack</h2>
+        <div style="display: flex; gap: 6px;">
+          <button id="btnCopyPrompts" class="btn btn-sm btn-primary">Copy All</button>
+          <button class="btn btn-sm btn-ghost" data-close="promptModal">Close</button>
+        </div>
+      </div>
+      <p style="margin: 0; font-size: 12.5px; color: var(--ink-muted);">
+        Copy these locked character &amp; shot prompts directly into Muse, Veo, Kling, Runway, Sora, Imagen, or Midjourney, then drop the generated images/MP4 clips back onto each shot card.
+      </p>
+      <pre id="promptExportText" class="prompt-export-pre"></pre>
+    </div>
+  </div>
+
+  <div id="toast" class="toast"></div>
+  <input id="hiddenFileInput" type="file" accept="image/*,video/mp4,video/webm,video/quicktime" class="hidden" />
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

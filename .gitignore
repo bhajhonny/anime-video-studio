@@ -1,0 +1,10 @@
+.venv/
+__pycache__/
+*.py[cod]
+.env
+outputs/_work_*/
+uploads/*
+!uploads/.gitkeep
+data/projects/*.json
+.DS_Store
+Thumbs.db
