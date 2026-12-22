@@ -81,6 +81,27 @@ async def get_capabilities() -> SystemCapabilities:
     )
 
 
+@app.post("/api/voices/preview")
+async def api_preview_voice(payload: Dict[str, str]):
+    import hashlib
+    import edge_tts
+
+    voice_id = (payload.get("voice_id") or "en-US-AndrewNeural").strip()
+    rate = (payload.get("rate") or "+0%").strip()
+    text = (payload.get("text") or "Stand back. The night has only just begun.").strip()[:220]
+    cache_dir = OUTPUTS_DIR / "_voice_previews"
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    key = hashlib.sha1(f"{voice_id}|{rate}|{text}".encode("utf-8")).hexdigest()[:12]
+    mp3_path = cache_dir / f"{key}.mp3"
+    if not mp3_path.exists() or mp3_path.stat().st_size < 200:
+        try:
+            comm = edge_tts.Communicate(text=text, voice=voice_id, rate=rate)
+            await comm.save(str(mp3_path))
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=f"Voice preview failed: {exc}")
+    return {"audio_url": f"/outputs/_voice_previews/{mp3_path.name}", "voice_id": voice_id}
+
+
 @app.get("/api/projects")
 async def api_list_projects():
     return [p.model_dump() for p in list_projects()]

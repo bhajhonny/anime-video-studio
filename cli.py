@@ -10,7 +10,7 @@ from dotenv import load_dotenv
 
 from backend.demo_project import build_demo_project
 from backend.models import RenderSettings
-from backend.providers import generate_shot_asset
+from backend.providers import animate_shot_to_video, generate_shot_asset
 from backend.storage import OUTPUTS_DIR, UPLOADS_DIR, save_project
 from backend.storyboard import parse_script_local, parse_script_with_llm
 from backend.video_renderer import render_project_video
@@ -49,8 +49,21 @@ async def _run(args: argparse.Namespace) -> None:
         captions_enabled=args.captions,
         style_preset=project.style_preset,
         visual_provider=args.provider,
+        video_provider=args.video_provider,
     )
     project.settings = settings
+
+    if args.animate:
+        print(f"Animating shots with I2V provider: {args.video_provider}...")
+        for shot in project.shots:
+            vid_path, msg = await animate_shot_to_video(project, shot, args.video_provider, UPLOADS_DIR)
+            if vid_path and vid_path.exists():
+                shot.asset_path = str(vid_path)
+                shot.asset_url = f"/uploads/{vid_path.name}"
+                shot.asset_kind = "video"
+                print(f"  Animated [{shot.id}] -> {vid_path.name}")
+            else:
+                print(f"  Skipped [{shot.id}]: {msg}")
 
     def _cb(pct: float, msg: str) -> None:
         print(f"[{int(pct * 100):3d}%] {msg}")
@@ -94,6 +107,13 @@ def main() -> None:
         type=str,
         default="local_atmospheric",
         choices=["demo_or_upload", "local_atmospheric", "gemini_imagen", "openai_image", "fal"],
+    )
+    gen.add_argument("--animate", action="store_true", help="Animate keyframes into moving character clips via I2V API")
+    gen.add_argument(
+        "--video-provider",
+        type=str,
+        default="fal_video",
+        choices=["gemini_veo", "fal_video", "replicate_video"],
     )
     gen.add_argument("--captions", action="store_true", help="Burn captions into video (off by default)")
     gen.add_argument("--use-llm", action="store_true", help="Use Gemini/OpenAI LLM director if key is set")

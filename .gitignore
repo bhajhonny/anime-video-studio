@@ -3,6 +3,7 @@ __pycache__/
 *.py[cod]
 .env
 outputs/_work_*/
+outputs/_voice_previews/
 uploads/*
 !uploads/.gitkeep
 data/projects/*.json

@@ -292,6 +292,42 @@ def _render_video_clip_segment(
     )
 
 
+def _apply_anime_fx(frame_rgba: Image.Image, shot: SceneShot, progress: float, t: float) -> Image.Image:
+    """Adds subtle cinematic anime polish without obscuring character art."""
+    w, h = frame_rgba.size
+    if shot.shot_type == "action_clash":
+        # Subtle radial edge speed-lines peaking around clash moment
+        intensity = max(0.0, 1.0 - abs(progress - 0.42) * 2.2)
+        if intensity > 0.08:
+            overlay = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+            d = ImageDraw.Draw(overlay)
+            cx, cy = w * 0.5, h * 0.46
+            outer_r = math.hypot(w, h) * 0.58
+            inner_r = min(w, h) * 0.34
+            rng = random.Random(int(t * 18) + 7)
+            for i in range(28):
+                ang = (i / 28.0) * math.tau + rng.uniform(-0.07, 0.07)
+                r0 = inner_r * rng.uniform(0.92, 1.25)
+                x0 = cx + math.cos(ang) * r0
+                y0 = cy + math.sin(ang) * r0
+                x1 = cx + math.cos(ang) * outer_r
+                y1 = cy + math.sin(ang) * outer_r
+                alpha = int(72 * intensity * rng.uniform(0.45, 1.0))
+                d.line([(x0, y0), (x1, y1)], fill=(255, 224, 178, alpha), width=rng.choice([1, 2, 3]))
+            frame_rgba = Image.alpha_composite(frame_rgba, overlay)
+    elif shot.lighting_mood == "blood_moon":
+        pulse = 0.5 + 0.5 * math.sin(t * 2.4)
+        alpha = int(12 + 16 * pulse)
+        glow = Image.new("RGBA", (w, h), (185, 24, 34, alpha))
+        frame_rgba = Image.alpha_composite(frame_rgba, glow)
+    elif shot.lighting_mood == "golden_dawn":
+        bloom = 0.35 + 0.65 * math.sin(progress * math.pi)
+        alpha = int(10 + 18 * bloom)
+        warm = Image.new("RGBA", (w, h), (255, 214, 148, alpha))
+        frame_rgba = Image.alpha_composite(frame_rgba, warm)
+    return frame_rgba
+
+
 def _render_shot_segment(
     shot: SceneShot,
     w: int,
@@ -337,6 +373,7 @@ def _render_shot_segment(
             frame_rgb = _camera_crop(overscan, w, h, progress, shot.camera_move, t)
             frame_rgb = _apply_grade_and_vignette(frame_rgb, shot.lighting_mood, vignette_mask)
             frame_rgba = particles.draw_onto(frame_rgb.convert("RGBA"), t)
+            frame_rgba = _apply_anime_fx(frame_rgba, shot, progress, t)
 
             # Flash cut accent on dramatic combat entries
             if fi < 4 and flash_type in ("flash_white", "flash_crimson"):

@@ -257,6 +257,33 @@
     $("monitorMeta").textContent = `${asp} · ${$("resSelect").value} · 24 fps`;
   }
 
+  let previewAudioEl = null;
+  async function playVoicePreview(voiceId, rate, text, btn) {
+    const oldLabel = btn ? btn.textContent : "";
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = "...";
+    }
+    try {
+      const res = await api("/api/voices/preview", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ voice_id: voiceId, rate: rate || "+0%", text }),
+      });
+      if (!previewAudioEl) previewAudioEl = new Audio();
+      previewAudioEl.pause();
+      previewAudioEl.src = res.audio_url;
+      await previewAudioEl.play();
+    } catch (err) {
+      showToast(`Voice preview error: ${err.message}`);
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = oldLabel;
+      }
+    }
+  }
+
   function renderCharacters() {
     const chars = state.project?.characters || [];
     const voices = state.capabilities?.voices || [
@@ -280,11 +307,21 @@
           <span class="char-name">${c.name}</span>
           <span class="char-role">${c.role}</span>
         </div>
-        <select class="char-voice-select" data-voice-idx="${idx}" aria-label="${c.name} voice">${voiceOpts}</select>
+        <div class="char-voice-row">
+          <select class="char-voice-select" data-voice-idx="${idx}" aria-label="${c.name} voice">${voiceOpts}</select>
+          <button type="button" class="btn btn-sm" data-listen-char="${idx}" title="Preview ${c.name}'s voice">Listen</button>
+        </div>
         <textarea class="char-anchor" rows="2" data-char-idx="${idx}">${c.visual_anchor}</textarea>
       `;
       row.querySelector("select").addEventListener("change", (e) => {
         state.project.characters[idx].voice_id = e.target.value;
+      });
+      row.querySelector(`[data-listen-char="${idx}"]`).addEventListener("click", (e) => {
+        const ch = state.project.characters[idx];
+        const sampleLine =
+          (state.project.shots || []).find((s) => (s.speaker || "").toLowerCase() === ch.name.toLowerCase() && s.dialogue)?.dialogue ||
+          `I am ${ch.name}. Stand ready before the moon rises.`;
+        playVoicePreview(ch.voice_id || "en-US-AndrewNeural", ch.voice_rate || "+0%", sampleLine, e.target);
       });
       row.querySelector("textarea").addEventListener("input", (e) => {
         state.project.characters[idx].visual_anchor = e.target.value;
@@ -356,6 +393,7 @@
           <div class="dialogue-row">
             <select data-field="speaker" aria-label="Speaker">${makeSelectHtml(speakerOpts, sh.speaker || "")}</select>
             <input type="text" data-field="dialogue" value="${escapeAttr(sh.dialogue || "")}" placeholder='Spoken dialogue line (e.g. "Step back!")' />
+            <button class="btn btn-sm" type="button" data-listen-shot="${idx}" title="Preview spoken dialogue">Listen</button>
           </div>
           <div class="shot-controls">
             <label class="mini-field"><span>Shot</span><select data-field="shot_type">${makeSelectHtml(SHOT_TYPES, sh.shot_type)}</select></label>
@@ -399,6 +437,18 @@
 
       card.querySelector(`[data-toggle-prompt="${idx}"]`).addEventListener("click", () => {
         card.querySelector(`#promptBox_${idx}`).classList.toggle("hidden");
+      });
+
+      card.querySelector(`[data-listen-shot="${idx}"]`).addEventListener("click", (e) => {
+        const curShot = state.project.shots[idx];
+        const text = (curShot.dialogue || curShot.narration || curShot.beat_summary || "").trim();
+        if (!text) {
+          showToast("Type a dialogue line first");
+          return;
+        }
+        const spk = (curShot.speaker || "").toLowerCase();
+        const ch = (state.project.characters || []).find((c) => c.name.toLowerCase() === spk);
+        playVoicePreview(ch?.voice_id || "en-US-GuyNeural", ch?.voice_rate || "+0%", text, e.target);
       });
 
       card.querySelector(`[data-upload="${sh.id}"]`).addEventListener("click", () => {
