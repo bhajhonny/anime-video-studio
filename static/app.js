@@ -137,12 +137,18 @@
       .join("");
 
     const provSel = $("providerSelect");
-    provSel.innerHTML = cap.providers
-      .map((p) => {
-        const tag = p.configured ? "" : " (needs key)";
-        return `<option value="${p.id}">${p.name}${tag}</option>`;
-      })
+    const imgProvs = cap.providers.filter((p) => p.kind === "image" || !p.kind);
+    provSel.innerHTML = imgProvs
+      .map((p) => `<option value="${p.id}">${p.name}${p.configured ? "" : " (key)"}</option>`)
       .join("");
+
+    const vidSel = $("videoProviderSelect");
+    if (vidSel) {
+      const vidProvs = cap.providers.filter((p) => p.kind === "video");
+      vidSel.innerHTML = vidProvs
+        .map((p) => `<option value="${p.id}">${p.name.split("(")[0].trim()}${p.configured ? "" : " (key)"}</option>`)
+        .join("");
+    }
 
     const exRow = $("exampleChips");
     exRow.innerHTML = "";
@@ -218,8 +224,10 @@
     const st = project.settings || {};
     $("aspectSelect").value = st.aspect_ratio || "9:16";
     $("resSelect").value = st.resolution || "720p";
-    $("audioSelect").value = st.audio_mode || "cinematic_ambience";
+    $("audioSelect").value = st.audio_mode || "voiceover_and_ambience";
     $("providerSelect").value = st.visual_provider || "demo_or_upload";
+    if ($("videoProviderSelect")) $("videoProviderSelect").value = st.video_provider || "fal_video";
+    if ($("autoFitToggle")) $("autoFitToggle").checked = st.auto_fit_dialogue !== false;
     $("captionsToggle").checked = Boolean(st.captions_enabled);
     updateAspectFrame();
 
@@ -251,20 +259,33 @@
 
   function renderCharacters() {
     const chars = state.project?.characters || [];
+    const voices = state.capabilities?.voices || [
+      { id: "en-US-AndrewNeural", label: "Andrew — Calm Hero (Male)" },
+      { id: "en-GB-RyanNeural", label: "Ryan — Cold Villain (UK Male)" },
+      { id: "en-US-AvaNeural", label: "Ava — Determined Heroine (Female)" },
+      { id: "en-US-EricNeural", label: "Eric — Energetic Youth (Male)" },
+    ];
     $("charCount").textContent = `${chars.length} locked`;
     const list = $("charList");
     list.innerHTML = "";
     chars.forEach((c, idx) => {
       const row = document.createElement("div");
       row.className = "char-row";
+      const voiceOpts = voices
+        .map((v) => `<option value="${v.id}" ${v.id === c.voice_id ? "selected" : ""}>${v.label}</option>`)
+        .join("");
       row.innerHTML = `
         <div class="char-top">
           <span class="char-swatch" style="background:${c.palette || "#94a3b8"}"></span>
           <span class="char-name">${c.name}</span>
           <span class="char-role">${c.role}</span>
         </div>
+        <select class="char-voice-select" data-voice-idx="${idx}" aria-label="${c.name} voice">${voiceOpts}</select>
         <textarea class="char-anchor" rows="2" data-char-idx="${idx}">${c.visual_anchor}</textarea>
       `;
+      row.querySelector("select").addEventListener("change", (e) => {
+        state.project.characters[idx].voice_id = e.target.value;
+      });
       row.querySelector("textarea").addEventListener("input", (e) => {
         state.project.characters[idx].visual_anchor = e.target.value;
       });
@@ -298,6 +319,7 @@
 
   function renderShots() {
     const shots = state.project?.shots || [];
+    const sfxOptions = (state.capabilities?.sfx_cues || [{ id: "wind_soft", label: "Winter Wind" }]).map((x) => [x.id, x.label]);
     const list = $("shotList");
     list.innerHTML = "";
 
@@ -312,24 +334,34 @@
           : `<img src="${sh.asset_url}" alt="${sh.title}" loading="lazy" />`
         : `<div class="shot-thumb-empty">No frame yet<br/>Upload or Synthesize</div>`;
 
+      const speakerOpts = [
+        ["", "Narrator / Default"],
+        ...(state.project.characters || []).map((c) => [c.name, c.name]),
+      ];
+
       card.innerHTML = `
         <div class="shot-thumb-wrap" data-jump="${idx}" title="Click to preview shot">
           ${mediaHtml}
-          <span class="shot-index-badge">${String(idx + 1).padStart(2, "0")}</span>
+          <span class="shot-index-badge">${String(idx + 1).padStart(2, "0")}${sh.asset_kind === "video" ? " · MP4" : ""}</span>
           <span class="shot-dur-badge">${Number(sh.duration_sec).toFixed(1)}s</span>
         </div>
         <div class="shot-body">
           <div class="shot-top">
             <input class="shot-title-input" type="text" value="${escapeAttr(sh.title)}" data-field="title" />
             <button class="btn btn-sm" type="button" data-upload="${sh.id}">Upload</button>
-            <button class="btn btn-sm" type="button" data-gen="${sh.id}">Gen Frame</button>
+            <button class="btn btn-sm" type="button" data-gen="${sh.id}">Frame</button>
+            <button class="btn btn-sm btn-primary" type="button" data-animate="${sh.id}" title="Animate characters using configured I2V API">Animate</button>
           </div>
           <textarea class="shot-beat-input" rows="2" data-field="beat_summary">${escapeHtml(sh.beat_summary)}</textarea>
+          <div class="dialogue-row">
+            <select data-field="speaker" aria-label="Speaker">${makeSelectHtml(speakerOpts, sh.speaker || "")}</select>
+            <input type="text" data-field="dialogue" value="${escapeAttr(sh.dialogue || "")}" placeholder='Spoken dialogue line (e.g. "Step back!")' />
+          </div>
           <div class="shot-controls">
             <label class="mini-field"><span>Shot</span><select data-field="shot_type">${makeSelectHtml(SHOT_TYPES, sh.shot_type)}</select></label>
             <label class="mini-field"><span>Camera</span><select data-field="camera_move">${makeSelectHtml(CAMERA_MOVES, sh.camera_move)}</select></label>
             <label class="mini-field"><span>Lighting</span><select data-field="lighting_mood">${makeSelectHtml(LIGHTINGS, sh.lighting_mood)}</select></label>
-            <label class="mini-field"><span>Atmosphere</span><select data-field="particles">${makeSelectHtml(PARTICLES, sh.particles)}</select></label>
+            <label class="mini-field"><span>SFX Cue</span><select data-field="sfx_cue">${makeSelectHtml(sfxOptions, sh.sfx_cue || "wind_soft")}</select></label>
           </div>
           <div class="shot-prompt-toggle">
             <label style="display:inline-flex;align-items:center;gap:6px;font-size:11.5px;color:var(--ink-muted);">
@@ -337,13 +369,19 @@
               <input type="number" min="1.5" max="20" step="0.5" value="${sh.duration_sec}" data-field="duration_sec" style="width:58px;background:var(--surface-input);border:1px solid var(--line-soft);border-radius:4px;padding:2px 5px;color:var(--ink);" />
               s
             </label>
-            <button type="button" class="btn btn-sm btn-ghost" data-toggle-prompt="${idx}">Edit AI Prompt</button>
+            <label style="display:inline-flex;align-items:center;gap:5px;font-size:11.5px;color:var(--ink-muted);">
+              Particles
+              <select data-field="particles" style="background:var(--surface-input);border:1px solid var(--line-soft);border-radius:4px;padding:2px 5px;color:var(--ink);font-size:11.5px;">${makeSelectHtml(PARTICLES, sh.particles)}</select>
+            </label>
+            <button type="button" class="btn btn-sm btn-ghost" data-toggle-prompt="${idx}">Prompts</button>
           </div>
-          <textarea class="shot-prompt-box hidden" id="promptBox_${idx}" data-field="image_prompt">${escapeHtml(sh.image_prompt)}</textarea>
+          <div class="hidden" id="promptBox_${idx}" style="display:flex;flex-direction:column;gap:6px;">
+            <textarea class="shot-prompt-box" data-field="motion_prompt" placeholder="Character motion & lip-sync prompt for I2V...">${escapeHtml(sh.motion_prompt || "")}</textarea>
+            <textarea class="shot-prompt-box" data-field="image_prompt" placeholder="Keyframe image prompt...">${escapeHtml(sh.image_prompt)}</textarea>
+          </div>
         </div>
       `;
 
-      // Bind interactions
       card.querySelector("[data-jump]").addEventListener("click", () => jumpToShot(idx));
       card.querySelectorAll("[data-field]").forEach((el) => {
         el.addEventListener("change", () => {
@@ -385,6 +423,28 @@
           showToast(`Frame error: ${err.message}`);
         } finally {
           e.target.disabled = false;
+        }
+      });
+
+      card.querySelector(`[data-animate="${sh.id}"]`).addEventListener("click", async (e) => {
+        e.target.disabled = true;
+        e.target.textContent = "Animating...";
+        try {
+          await saveCurrentProject();
+          const videoProvider = $("videoProviderSelect")?.value || "fal_video";
+          const res = await api(`/api/projects/${state.project.id}/animate-shots`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ provider: videoProvider, shot_ids: [sh.id], overwrite: true }),
+          });
+          state.project = res.project;
+          renderShots();
+          showToast(`Shot ${idx + 1} animated to MP4 clip!`);
+        } catch (err) {
+          showToast(err.message);
+        } finally {
+          e.target.disabled = false;
+          e.target.textContent = "Animate";
         }
       });
 
@@ -579,10 +639,12 @@
       resolution: $("resSelect").value,
       fps: 24,
       audio_mode: $("audioSelect").value,
-      voice_name: "en-US-AndrewNeural",
+      voice_name: "en-US-GuyNeural",
+      auto_fit_dialogue: $("autoFitToggle") ? $("autoFitToggle").checked : true,
       captions_enabled: $("captionsToggle").checked,
       style_preset: $("stylePreset").value,
       visual_provider: $("providerSelect").value,
+      video_provider: $("videoProviderSelect") ? $("videoProviderSelect").value : "fal_video",
       default_transition: "hard_cut",
     };
   }
@@ -688,6 +750,32 @@
       btn.disabled = false;
     }
   });
+
+  if ($("btnAnimateAll")) {
+    $("btnAnimateAll").addEventListener("click", async () => {
+      if (!state.project) return;
+      const btn = $("btnAnimateAll");
+      btn.disabled = true;
+      btn.textContent = "Animating...";
+      try {
+        await saveCurrentProject();
+        const videoProvider = $("videoProviderSelect")?.value || "fal_video";
+        const res = await api(`/api/projects/${state.project.id}/animate-shots`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ provider: videoProvider, overwrite: false }),
+        });
+        state.project = res.project;
+        renderShots();
+        showToast(res.animated_count > 0 ? `Animated ${res.animated_count} shots!` : "All shots already animated");
+      } catch (err) {
+        showToast(err.message);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Animate All (I2V)";
+      }
+    });
+  }
 
   $("hiddenFileInput").addEventListener("change", async (e) => {
     const file = e.target.files?.[0];

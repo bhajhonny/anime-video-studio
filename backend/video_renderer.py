@@ -376,13 +376,17 @@ async def render_project_video(
     total_shots = max(1, len(project.shots))
 
     if progress_cb:
-        progress_cb(0.05, f"Preparing {total_shots} anime shots at {w}x{h} ({fps} fps)...")
+        progress_cb(0.05, "Synthesizing character dialogue, voices & SFX...")
+    audio_wav = await build_project_audio(project, settings, work_dir)
+
+    if progress_cb:
+        progress_cb(0.20, f"Rendering {total_shots} anime shots at {w}x{h} ({fps} fps)...")
 
     for idx, shot in enumerate(project.shots):
         if progress_cb:
             progress_cb(
-                0.08 + 0.68 * (idx / total_shots),
-                f"Rendering shot {idx + 1}/{total_shots}: {shot.title}",
+                0.22 + 0.66 * (idx / total_shots),
+                f"Rendering shot {idx + 1}/{total_shots}: {shot.title} ({shot.duration_sec:.1f}s)",
             )
         seg_path = work_dir / f"seg_{idx:02d}.mp4"
         _render_shot_segment(shot, w, h, fps, settings, vignette_mask, work_dir, seg_path)
@@ -404,14 +408,10 @@ async def render_project_video(
         stderr=subprocess.DEVNULL,
     )
 
-    if progress_cb:
-        progress_cb(0.82, "Synthesizing cinematic audio & ambience...")
-    audio_wav = await build_project_audio(project, settings, work_dir)
-
     out_mp4 = outputs_dir / f"{project.id}.mp4"
     if audio_wav and audio_wav.exists():
         if progress_cb:
-            progress_cb(0.92, "Muxing final H.264/AAC MP4...")
+            progress_cb(0.92, "Muxing final H.264/AAC MP4 with dialogue & SFX...")
         subprocess.run(
             [
                 "ffmpeg", "-y",

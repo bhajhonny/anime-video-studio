@@ -77,6 +77,7 @@
         </div>
         <div class="arc-actions">
           <button id="btnGenerateAllFrames" class="btn">Synthesize Missing Frames</button>
+          <button id="btnAnimateAll" class="btn btn-primary" title="Turn keyframes into moving character MP4 clips via Veo/Kling/Wan API">Animate All (I2V)</button>
           <button id="btnSaveProject" class="btn">Save Edits</button>
         </div>
       </div>
@@ -142,17 +143,28 @@
         <div class="field">
           <label for="audioSelect">Audio Track</label>
           <select id="audioSelect" class="select">
-            <option value="cinematic_ambience">Cinematic Ambience &amp; SFX</option>
-            <option value="voiceover_and_ambience">Voiceover (TTS) + Ambience</option>
-            <option value="voiceover_only">Voiceover (TTS) Only</option>
+            <option value="voiceover_and_ambience">Character Voices + SFX + Ambience</option>
+            <option value="cinematic_ambience">SFX &amp; Ambience Only</option>
+            <option value="voiceover_only">Character Voices Only</option>
             <option value="silent">Silent (Visual Only)</option>
           </select>
         </div>
 
-        <div class="field">
-          <label for="providerSelect">Visual Generation Provider</label>
-          <select id="providerSelect" class="select"></select>
+        <div class="row-2">
+          <div class="field">
+            <label for="providerSelect">Keyframe Provider</label>
+            <select id="providerSelect" class="select"></select>
+          </div>
+          <div class="field">
+            <label for="videoProviderSelect">Character Motion (I2V)</label>
+            <select id="videoProviderSelect" class="select"></select>
+          </div>
         </div>
+
+        <label class="check-row">
+          <span>Auto-fit shot length to dialogue</span>
+          <input type="checkbox" id="autoFitToggle" checked />
+        </label>
 
         <label class="check-row">
           <span>Burn-in Captions (off matches reference)</span>

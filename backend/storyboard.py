@@ -135,26 +135,31 @@ def _infer_mood_and_particles(
     low = text.lower()
     if any(k in low for k in ["sunrise", "dawn", "morning", "golden", "wave goodbye", "farewell", "sunlight", "horizon", "warm light"]):
         return "golden_dawn", "dust_motes", "sunrise_swell"
-    if any(k in low for k in ["blood moon", "red moon", "crimson moon", "crow", "raven", "eye glows", "illusion", "silence", "gaze"]):
+    if any(k in low for k in ["crow", "raven", "caw"]):
+        return "blood_moon", "snow" if "snow" in low else "dust_motes", "crow_caw"
+    if any(k in low for k in ["blood moon", "red moon", "crimson moon", "eye glows", "illusion", "silence", "gaze"]):
         return "blood_moon", "snow" if "snow" in low else "dust_motes", "ominous_pulse"
-    if any(k in low for k in ["clash", "blade", "fire", "flame", "explode", "explosion", "spark", "ember", "strike", "fight", "battle", "impact", "crash", "roar"]):
-        return "crimson_clash", "embers", "clash_impact"
+    if any(k in low for k in ["clash", "blade", "sword", "katana", "steel", "fight", "battle", "strike"]):
+        return "crimson_clash", "embers", "sword_clash"
+    if any(k in low for k in ["fire", "flame", "explode", "explosion", "spark", "ember", "roar"]):
+        return "crimson_clash", "embers", "fire_burst"
     if any(k in low for k in ["rain", "storm", "neon", "puddle", "rooftop", "thunder", "lightning"]):
-        return "neon_rain", "rain", "rain_thunder"
+        return "neon_rain", "rain", "thunder_rain"
     if any(k in low for k in ["petal", "sakura", "blossom", "spring", "cherry"]):
         return "dusk_amber", "petals", "gentle_chime"
+    if any(k in low for k in ["walk", "footstep", "trail", "snow-covered", "step"]):
+        return preset.default_lighting, preset.default_particles, "footsteps_snow"
     if any(k in low for k in ["lantern", "porch", "cabin", "hearth", "indoors", "shelter", "smile", "cheer", "friend"]):
         return "lantern_warm", "snow" if preset.default_particles == "snow" else preset.default_particles, "cabin_warm"
     if any(k in low for k in ["sunset", "dusk", "twilight", "evening"]):
         return "dusk_amber", preset.default_particles, "wind_soft"
 
-    # Follow the signature dramatic narrative arc when text is neutral
     if progress >= 0.82:
         return "golden_dawn", "dust_motes", "sunrise_swell"
     if progress >= 0.65:
-        return "blood_moon", preset.default_particles, "ominous_pulse"
+        return "blood_moon", preset.default_particles, "crow_caw"
     if progress >= 0.45:
-        return "crimson_clash", "embers", "clash_impact"
+        return "crimson_clash", "embers", "sword_clash"
     return preset.default_lighting, preset.default_particles, "wind_soft"
 
 
@@ -243,6 +248,16 @@ def _infer_characters(script_text: str) -> List[CharacterSheet]:
             anchor = ", ".join(anchor_bits[:2])
 
         role = "protagonist" if i == 0 else ("antagonist" if i == 1 else "supporting")
+        voice_rotation = [
+            "en-US-AndrewNeural",
+            "en-GB-RyanNeural",
+            "en-US-AvaNeural",
+            "en-US-EricNeural",
+            "en-US-ChristopherNeural",
+            "en-GB-SoniaNeural",
+        ]
+        # Prefer female voice if role hints suggest woman/girl
+        v_id = "en-US-AvaNeural" if any(w in snippet for w in ("girl", "woman", "she ", "her ")) else voice_rotation[i % len(voice_rotation)]
         sheets.append(
             CharacterSheet(
                 id=f"char_{i+1}",
@@ -251,6 +266,7 @@ def _infer_characters(script_text: str) -> List[CharacterSheet]:
                 visual_anchor=anchor,
                 palette=DEFAULT_PALETTES[i % len(DEFAULT_PALETTES)],
                 signature_prop="katana" if "sword" in snippet or "blade" in snippet else "",
+                voice_id=v_id,
             )
         )
     return sheets
@@ -412,6 +428,11 @@ def parse_script_local(
             preset=preset,
         )
 
+        motion_prompt = (
+            f"Smooth 24fps anime character motion: {beat_text} "
+            f"Hair and clothing fluttering in wind, natural blinking and subtle breathing"
+            + (f", {speaker or 'character'} speaks aloud with expressive anime lip movement." if dialogue else ".")
+        )
         shots.append(
             SceneShot(
                 id=f"shot_{idx + 1:02d}",
@@ -430,7 +451,8 @@ def parse_script_local(
                 transition_in=transition,  # type: ignore[arg-type]
                 sfx_cue=sfx_cue,
                 image_prompt=img_prompt,
-                video_prompt=vid_prompt,
+                motion_prompt=motion_prompt,
+                video_prompt=f"{img_prompt} {motion_prompt}",
                 negative_prompt=NEGATIVE_PROMPT_BASE,
             )
         )

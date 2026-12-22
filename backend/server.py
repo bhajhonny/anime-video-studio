@@ -15,13 +15,16 @@ from fastapi.staticfiles import StaticFiles
 
 from .demo_project import EXAMPLE_SCRIPTS, build_demo_project
 from .models import (
+    SFX_CATALOG,
+    VOICE_CATALOG,
+    AnimateShotsRequest,
     GenerateAssetsRequest,
     ParseScriptRequest,
     RenderVideoRequest,
     StoryboardProject,
     SystemCapabilities,
 )
-from .providers import generate_shot_asset, get_provider_statuses
+from .providers import animate_shot_to_video, generate_shot_asset, get_provider_statuses
 from .storage import (
     BASE_DIR,
     DEMO_ASSETS_DIR,
@@ -40,7 +43,7 @@ load_dotenv(BASE_DIR / ".env")
 
 STATIC_DIR = BASE_DIR / "static"
 
-app = FastAPI(title="Anime Video Studio", version="1.0.0")
+app = FastAPI(title="Anime Video Studio", version="2.0.0")
 
 # Track async render jobs in memory
 RENDER_JOBS: Dict[str, Dict[str, Any]] = {}
@@ -72,6 +75,8 @@ async def get_capabilities() -> SystemCapabilities:
         edge_tts_available=importlib.util.find_spec("edge_tts") is not None,
         providers=get_provider_statuses(),
         style_presets=list(STYLE_PRESETS.values()),
+        voices=VOICE_CATALOG,
+        sfx_cues=SFX_CATALOG,
         examples=EXAMPLE_SCRIPTS,
     )
 
@@ -154,6 +159,35 @@ async def api_generate_assets(project_id: str, req: GenerateAssetsRequest):
 
     save_project(proj)
     return {"updated_count": updated_count, "project": proj.model_dump()}
+
+
+@app.post("/api/projects/{project_id}/animate-shots")
+async def api_animate_shots(project_id: str, req: AnimateShotsRequest):
+    proj = load_project(project_id)
+    if not proj:
+        raise HTTPException(status_code=404, detail="Project not found")
+
+    target_ids = set(req.shot_ids) if req.shot_ids else None
+    animated = 0
+    errors: list[str] = []
+    for shot in proj.shots:
+        if target_ids is not None and shot.id not in target_ids:
+            continue
+        if not req.overwrite and shot.asset_kind == "video" and shot.asset_path and Path(shot.asset_path).exists():
+            continue
+        vid_path, msg = await animate_shot_to_video(proj, shot, req.provider, UPLOADS_DIR)
+        if vid_path and vid_path.exists():
+            shot.asset_path = str(vid_path)
+            shot.asset_url = f"/uploads/{vid_path.name}?v={uuid.uuid4().hex[:6]}"
+            shot.asset_kind = "video"
+            animated += 1
+        else:
+            errors.append(f"{shot.title}: {msg}")
+
+    save_project(proj)
+    if animated == 0 and errors:
+        raise HTTPException(status_code=400, detail=errors[0])
+    return {"animated_count": animated, "errors": errors, "project": proj.model_dump()}
 
 
 @app.post("/api/projects/{project_id}/shots/{shot_id}/upload")

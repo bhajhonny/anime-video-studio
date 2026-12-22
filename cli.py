@@ -86,7 +86,7 @@ def main() -> None:
     gen.add_argument(
         "--audio",
         type=str,
-        default="cinematic_ambience",
+        default="voiceover_and_ambience",
         choices=["cinematic_ambience", "voiceover_and_ambience", "voiceover_only", "silent"],
     )
     gen.add_argument(

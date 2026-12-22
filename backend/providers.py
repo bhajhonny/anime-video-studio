@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import base64
 import math
 import os
@@ -10,7 +11,7 @@ from typing import List, Optional, Tuple
 import httpx
 from PIL import Image, ImageDraw, ImageFilter
 
-from .models import AspectRatio, LightingMood, ProviderStatus, SceneShot, StoryboardProject
+from .models import AspectRatio, ProviderStatus, SceneShot, StoryboardProject
 
 MOOD_PALETTES = {
     "midnight_blue": {
@@ -102,21 +103,16 @@ def render_local_atmospheric_frame(
     img = Image.new("RGB", (w, h), pal["sky_top"])
     draw = ImageDraw.Draw(img, "RGBA")
 
-    # Smooth 3-stop painterly sky gradient
     horizon_y = int(h * 0.62)
     for y in range(h):
         if y < horizon_y:
             t = y / max(1, horizon_y)
-            if t < 0.55:
-                col = _lerp_rgb(pal["sky_top"], pal["sky_mid"], t / 0.55)
-            else:
-                col = _lerp_rgb(pal["sky_mid"], pal["horizon"], (t - 0.55) / 0.45)
+            col = _lerp_rgb(pal["sky_top"], pal["sky_mid"], t / 0.55) if t < 0.55 else _lerp_rgb(pal["sky_mid"], pal["horizon"], (t - 0.55) / 0.45)
         else:
             t = (y - horizon_y) / max(1, h - horizon_y)
             col = _lerp_rgb(pal["horizon"], pal["ground"], min(1.0, t * 1.15))
         draw.line([(0, y), (w, y)], fill=col)
 
-    # Celestial focal disc (full moon / crimson blood moon / sunrise sun)
     cx = int(w * (0.52 if shot.lighting_mood in ("blood_moon", "midnight_blue") else 0.42))
     cy = int(h * (0.28 if shot.lighting_mood == "blood_moon" else (0.52 if shot.lighting_mood == "golden_dawn" else 0.24)))
     rad = int(min(w, h) * (0.24 if shot.lighting_mood == "blood_moon" else 0.16))
@@ -131,11 +127,8 @@ def render_local_atmospheric_frame(
     glow = glow.filter(ImageFilter.GaussianBlur(radius=max(4, min(w, h) // 160)))
     img = Image.alpha_composite(img.convert("RGBA"), glow).convert("RGB")
     draw = ImageDraw.Draw(img, "RGBA")
-
-    # Sharp celestial core
     draw.ellipse([cx - rad, cy - rad, cx + rad, cy + rad], fill=(*pal["accent"], 240))
 
-    # Distant layered mountain silhouettes
     for layer in range(3):
         base_y = horizon_y + int((layer - 1) * h * 0.045)
         pts = [(0, h), (0, base_y)]
@@ -148,7 +141,6 @@ def render_local_atmospheric_frame(
         tint = _lerp_rgb(pal["sky_top"], pal["horizon"], 0.15 + layer * 0.12)
         draw.polygon(pts, fill=(*tint, 215))
 
-    # Tall framing cedar pines for anime depth
     pine_color = _lerp_rgb(pal["sky_top"], (8, 12, 18), 0.55)
     for side in (-1, 1):
         for i in range(3):
@@ -161,23 +153,19 @@ def render_local_atmospheric_frame(
                 bw = int(tw * (2.6 + tier * 0.55))
                 draw.polygon([(tx, ty - 28), (tx - bw, ty + 48), (tx + bw, ty + 48)], fill=(*pine_color, 230))
 
-    # Dramatic silhouette subject matching shot_type
     sil = (14, 16, 26, 240)
     if shot.shot_type == "symbolic_closeup":
-        # Branch & raven silhouette
         draw.line([(0, int(h * 0.62)), (int(w * 0.85), int(h * 0.54))], fill=(20, 22, 32, 255), width=max(10, w // 42))
         bx, by = int(w * 0.52), int(h * 0.44)
         br = int(min(w, h) * 0.12)
         draw.ellipse([bx - br, by - br, bx + br, by + int(br * 1.35)], fill=sil)
         draw.ellipse([bx + int(br * 0.15), by - int(br * 1.35), bx + int(br * 1.05), by - int(br * 0.45)], fill=sil)
         draw.polygon([(bx + br, by - br), (bx + int(br * 1.65), by - int(br * 0.72)), (bx + br, by - int(br * 0.55))], fill=sil)
-        # Glowing crimson eye
         ex, ey = bx + int(br * 0.72), by - int(br * 0.92)
         er = max(5, br // 8)
         draw.ellipse([ex - er * 2, ey - er * 2, ex + er * 2, ey + er * 2], fill=(239, 68, 68, 120))
         draw.ellipse([ex - er, ey - er, ex + er, ey + er], fill=(255, 110, 90, 255))
     elif shot.shot_type == "action_clash":
-        # Crossed energy blades & burst
         mid_x, mid_y = w // 2, int(h * 0.48)
         draw.line([(int(w * 0.12), int(h * 0.82)), (int(w * 0.86), int(h * 0.18))], fill=(255, 225, 150, 235), width=max(4, w // 120))
         draw.line([(int(w * 0.88), int(h * 0.82)), (int(w * 0.14), int(h * 0.18))], fill=(255, 145, 72, 235), width=max(4, w // 120))
@@ -199,21 +187,12 @@ def render_local_atmospheric_frame(
             draw.ellipse([fx - fw // 2, fy - fh - fw, fx + fw // 2, fy - fh], fill=sil)
             draw.polygon([(fx - fw, fy - fh), (fx + fw, fy - fh), (fx + int(fw * 1.45), fy), (fx - int(fw * 1.45), fy)], fill=sil)
     else:
-        # Lone cloaked silhouette walking toward the horizon/moon
         fx = int(w * 0.5)
         fy = int(h * 0.84)
         fh = int(h * 0.26)
         fw = int(w * 0.095)
         draw.ellipse([fx - fw // 2, fy - fh - fw, fx + fw // 2, fy - fh], fill=sil)
         draw.polygon([(fx - fw, fy - fh), (fx + fw, fy - fh), (fx + int(fw * 1.6), fy), (fx - int(fw * 1.5), fy)], fill=sil)
-
-    # Subtle falling particles baked lightly (live moving particles added in FFmpeg render too)
-    for _ in range(42):
-        px = rng.randint(0, w)
-        py = rng.randint(0, h)
-        pr = rng.randint(2, max(4, w // 140))
-        pcol = (255, 190, 110, 175) if shot.lighting_mood == "crimson_clash" else (245, 250, 255, 130)
-        draw.ellipse([px - pr, py - pr, px + pr, py + pr], fill=pcol)
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
     img.save(out_path, format="JPEG", quality=92)
@@ -222,59 +201,86 @@ def render_local_atmospheric_frame(
 
 def get_provider_statuses() -> List[ProviderStatus]:
     return [
+        # Keyframe Image Providers
         ProviderStatus(
             id="demo_or_upload",
-            name="Demo / Custom Frames",
+            name="Demo / Custom Uploads",
             mode="Built-in",
+            kind="image",
             configured=True,
-            detail="Uses pre-generated anime keyframes, uploaded images/MP4 clips, or falls back to local atmospheric rendering.",
+            detail="Uses included anime keyframes or your uploaded images/MP4 clips per shot.",
         ),
         ProviderStatus(
             id="local_atmospheric",
             name="Local Atmospheric Canvas",
             mode="Offline",
+            kind="image",
             configured=True,
-            detail="Instant zero-key stylized 9:16 anime backdrop synthesizer with silhouettes, moonlight, and mood palettes.",
+            detail="Zero-key stylized 9:16 anime backdrop synthesizer for quick previews.",
         ),
         ProviderStatus(
             id="gemini_imagen",
             name="Gemini Imagen API",
             mode="API",
+            kind="image",
             configured=bool(os.getenv("GEMINI_API_KEY", "").strip()),
-            detail="Generates high-detail 9:16 cel-shaded anime keyframes using Google Imagen.",
+            detail="Generates high-detail 9:16 cel-shaded anime keyframes.",
             env_var="GEMINI_API_KEY",
         ),
         ProviderStatus(
             id="openai_image",
             name="OpenAI Image API",
             mode="API",
+            kind="image",
             configured=bool(os.getenv("OPENAI_API_KEY", "").strip()),
-            detail="Generates stylized vertical anime frames via gpt-image-1 / DALL-E.",
+            detail="Generates stylized vertical anime frames via gpt-image-1.",
             env_var="OPENAI_API_KEY",
         ),
         ProviderStatus(
-            id="replicate",
-            name="Replicate (Flux / Video)",
+            id="fal",
+            name="Fal.ai Image (Flux)",
             mode="API",
-            configured=bool(os.getenv("REPLICATE_API_TOKEN", "").strip()),
-            detail="Runs Flux anime LoRAs or image-to-video models (Kling/Wan/Minimax) on Replicate.",
-            env_var="REPLICATE_API_TOKEN",
+            kind="image",
+            configured=bool(os.getenv("FAL_KEY", "").strip()),
+            detail="Fast anime keyframes via Fal REST endpoints.",
+            env_var="FAL_KEY",
+        ),
+        # Real Image-to-Video (Character Motion!) Providers
+        ProviderStatus(
+            id="gemini_veo",
+            name="Google Veo (Character Motion + Native Audio)",
+            mode="I2V API",
+            kind="video",
+            configured=bool(os.getenv("GEMINI_API_KEY", "").strip()),
+            detail="Animates characters, lip-sync dialogue, and native sound straight from keyframes or prompts.",
+            env_var="GEMINI_API_KEY",
         ),
         ProviderStatus(
-            id="fal",
-            name="Fal.ai (Flux / Kling)",
-            mode="API",
+            id="fal_video",
+            name="Fal.ai Video (Kling / Wan I2V)",
+            mode="I2V API",
+            kind="video",
             configured=bool(os.getenv("FAL_KEY", "").strip()),
-            detail="Fast anime keyframe & image-to-video generation via Fal REST endpoints.",
+            detail="Turns anime keyframes into moving character MP4 clips (walking, fighting, hair/cloak physics).",
             env_var="FAL_KEY",
         ),
         ProviderStatus(
-            id="comfyui",
-            name="Local ComfyUI Server",
-            mode="Self-Hosted",
-            configured=bool(os.getenv("COMFYUI_URL", "").strip()),
-            detail="Connects to your own local ComfyUI workflow endpoint (AnimateDiff / Flux / SDXL Anime).",
-            env_var="COMFYUI_URL",
+            id="replicate_video",
+            name="Replicate Video (Kling / Wan / Hailuo I2V)",
+            mode="I2V API",
+            kind="video",
+            configured=bool(os.getenv("REPLICATE_API_TOKEN", "").strip()),
+            detail="Runs community/hosted image-to-video models on Replicate for smooth character animation.",
+            env_var="REPLICATE_API_TOKEN",
+        ),
+        # Voice TTS
+        ProviderStatus(
+            id="edge_tts",
+            name="Edge Neural Voices (Multi-Character)",
+            mode="Built-in Free",
+            kind="tts",
+            configured=True,
+            detail="Distinct neural voices per anime character with automatic ambience ducking and SFX layering.",
         ),
     ]
 
@@ -362,13 +368,174 @@ async def _generate_via_fal(prompt: str, aspect: AspectRatio, out_path: Path) ->
     return False
 
 
+def _image_to_data_uri(img_path: Path) -> str:
+    ext = img_path.suffix.lower().lstrip(".") or "jpeg"
+    mime = "jpeg" if ext == "jpg" else ext
+    b64 = base64.b64encode(img_path.read_bytes()).decode("ascii")
+    return f"data:image/{mime};base64,{b64}"
+
+
+def _build_i2v_prompt(shot: SceneShot) -> str:
+    base = (shot.motion_prompt or shot.video_prompt or shot.beat_summary).strip()
+    if shot.dialogue:
+        speaker = shot.speaker or (shot.characters[0] if shot.characters else "the character")
+        base += f' {speaker} speaks the line aloud with natural anime lip movement and expression: "{shot.dialogue}"'
+    return base
+
+
+async def _animate_via_fal_video(shot: SceneShot, image_path: Path, out_mp4: Path) -> Tuple[bool, str]:
+    fal_key = os.getenv("FAL_KEY", "").strip()
+    if not fal_key:
+        return False, "Set FAL_KEY in .env to animate characters with Fal.ai (Kling / Wan I2V)."
+    model = os.getenv("FAL_VIDEO_MODEL", "fal-ai/kling-video/v2.1/master/image-to-video")
+    payload = {
+        "prompt": _build_i2v_prompt(shot),
+        "image_url": _image_to_data_uri(image_path),
+        "duration": "5" if shot.duration_sec <= 6.5 else "10",
+    }
+    headers = {"Authorization": f"Key {fal_key}", "Content-Type": "application/json"}
+    async with httpx.AsyncClient(timeout=180.0) as client:
+        resp = await client.post(f"https://queue.fal.run/{model}", headers=headers, json=payload)
+        if resp.status_code not in (200, 201, 202):
+            return False, f"Fal.ai error ({resp.status_code}): {resp.text[:220]}"
+        job = resp.json()
+        status_url = job.get("status_url")
+        response_url = job.get("response_url")
+        if not status_url or not response_url:
+            vid_url = (job.get("video") or {}).get("url")
+            if vid_url:
+                vr = await client.get(vid_url)
+                if vr.status_code == 200:
+                    out_mp4.write_bytes(vr.content)
+                    return True, "Animated via Fal.ai"
+            return False, "Unexpected Fal.ai queue response."
+        for _ in range(90):
+            await asyncio.sleep(4)
+            st = await client.get(status_url, headers=headers)
+            if st.status_code != 200:
+                continue
+            status = st.json().get("status", "")
+            if status == "COMPLETED":
+                res = await client.get(response_url, headers=headers)
+                vid_url = (res.json().get("video") or {}).get("url")
+                if vid_url:
+                    vr = await client.get(vid_url)
+                    if vr.status_code == 200:
+                        out_mp4.parent.mkdir(parents=True, exist_ok=True)
+                        out_mp4.write_bytes(vr.content)
+                        return True, "Animated via Fal.ai"
+                return False, "Fal.ai finished without a video URL."
+            if status in ("FAILED", "CANCELLED"):
+                return False, f"Fal.ai job {status}."
+    return False, "Timed out waiting for Fal.ai video generation."
+
+
+async def _animate_via_gemini_veo(shot: SceneShot, image_path: Optional[Path], aspect: AspectRatio, out_mp4: Path) -> Tuple[bool, str]:
+    api_key = os.getenv("GEMINI_API_KEY", "").strip()
+    if not api_key:
+        return False, "Set GEMINI_API_KEY in .env to animate characters & dialogue with Google Veo."
+    model = os.getenv("GEMINI_VIDEO_MODEL", "veo-3.0-generate-preview")
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:predictLongRunning"
+    instance: dict = {"prompt": _build_i2v_prompt(shot)}
+    if image_path and image_path.exists():
+        ext = image_path.suffix.lower().lstrip(".")
+        instance["image"] = {
+            "bytesBase64Encoded": base64.b64encode(image_path.read_bytes()).decode("ascii"),
+            "mimeType": "image/jpeg" if ext in ("jpg", "jpeg") else f"image/{ext}",
+        }
+    body = {
+        "instances": [instance],
+        "parameters": {"aspectRatio": aspect, "sampleCount": 1},
+    }
+    async with httpx.AsyncClient(timeout=180.0) as client:
+        resp = await client.post(url, params={"key": api_key}, json=body)
+        if resp.status_code not in (200, 201, 202):
+            return False, f"Gemini Veo error ({resp.status_code}): {resp.text[:220]}"
+        op_name = resp.json().get("name")
+        if not op_name:
+            return False, "Gemini Veo did not return an operation name."
+        poll_url = f"https://generativelanguage.googleapis.com/v1beta/{op_name}"
+        for _ in range(90):
+            await asyncio.sleep(5)
+            poll = await client.get(poll_url, params={"key": api_key})
+            if poll.status_code != 200:
+                continue
+            data = poll.json()
+            if data.get("done"):
+                if data.get("error"):
+                    return False, str(data["error"])
+                samples = (
+                    data.get("response", {})
+                    .get("generateVideoResponse", {})
+                    .get("generatedSamples", [])
+                )
+                if not samples:
+                    return False, "Veo completed without returning a video sample."
+                vid_uri = samples[0].get("video", {}).get("uri")
+                if not vid_uri:
+                    return False, "Veo video sample missing URI."
+                vr = await client.get(vid_uri, params={"key": api_key}, follow_redirects=True)
+                if vr.status_code == 200:
+                    out_mp4.parent.mkdir(parents=True, exist_ok=True)
+                    out_mp4.write_bytes(vr.content)
+                    return True, "Animated via Google Veo"
+                return False, f"Failed downloading Veo MP4 ({vr.status_code})."
+    return False, "Timed out waiting for Google Veo."
+
+
+async def _animate_via_replicate(shot: SceneShot, image_path: Path, out_mp4: Path) -> Tuple[bool, str]:
+    token = os.getenv("REPLICATE_API_TOKEN", "").strip()
+    if not token:
+        return False, "Set REPLICATE_API_TOKEN in .env to animate characters with Replicate I2V."
+    model = os.getenv("REPLICATE_VIDEO_MODEL", "wan-video/wan-2.2-i2v-fast")
+    headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
+    payload = {
+        "input": {
+            "prompt": _build_i2v_prompt(shot),
+            "image": _image_to_data_uri(image_path),
+        }
+    }
+    async with httpx.AsyncClient(timeout=180.0) as client:
+        resp = await client.post(
+            f"https://api.replicate.com/v1/models/{model}/predictions",
+            headers=headers,
+            json=payload,
+        )
+        if resp.status_code not in (200, 201):
+            return False, f"Replicate error ({resp.status_code}): {resp.text[:220]}"
+        pred = resp.json()
+        poll_url = (pred.get("urls") or {}).get("get")
+        if not poll_url:
+            return False, "Replicate response missing polling URL."
+        for _ in range(90):
+            await asyncio.sleep(4)
+            st = await client.get(poll_url, headers=headers)
+            if st.status_code != 200:
+                continue
+            d = st.json()
+            status = d.get("status")
+            if status == "succeeded":
+                out_url = d.get("output")
+                if isinstance(out_url, list) and out_url:
+                    out_url = out_url[0]
+                if out_url:
+                    vr = await client.get(out_url)
+                    if vr.status_code == 200:
+                        out_mp4.parent.mkdir(parents=True, exist_ok=True)
+                        out_mp4.write_bytes(vr.content)
+                        return True, "Animated via Replicate"
+                return False, "Replicate succeeded without video URL."
+            if status in ("failed", "canceled"):
+                return False, f"Replicate prediction {status}: {d.get('error', '')}"
+    return False, "Timed out waiting for Replicate video generation."
+
+
 async def generate_shot_asset(
     project: StoryboardProject,
     shot: SceneShot,
     provider: str,
     upload_dir: Path,
 ) -> Tuple[Path, str]:
-    """Generates or synthesizes an asset for a single shot; returns (path, asset_kind)."""
     out_path = upload_dir / f"{project.id}_{shot.id}.jpg"
     aspect = project.settings.aspect_ratio
     resolution = project.settings.resolution
@@ -383,6 +550,36 @@ async def generate_shot_asset(
         if await _generate_via_fal(shot.image_prompt, aspect, out_path):
             return out_path, "image"
 
-    # Always guarantees a playable visual asset via offline atmospheric renderer
     render_local_atmospheric_frame(shot, out_path, aspect=aspect, resolution=resolution)
     return out_path, "generated_local"
+
+
+async def animate_shot_to_video(
+    project: StoryboardProject,
+    shot: SceneShot,
+    provider: str,
+    upload_dir: Path,
+) -> Tuple[Optional[Path], str]:
+    """Animates a shot keyframe into a real moving MP4 clip using configured I2V API."""
+    image_path = Path(shot.asset_path) if shot.asset_path and Path(shot.asset_path).exists() else None
+    out_mp4 = upload_dir / f"{project.id}_{shot.id}_anim.mp4"
+
+    if provider == "gemini_veo":
+        ok, msg = await _animate_via_gemini_veo(shot, image_path, project.settings.aspect_ratio, out_mp4)
+        return (out_mp4 if ok else None), msg
+
+    if not image_path or image_path.suffix.lower() in (".mp4", ".mov", ".webm"):
+        if not image_path:
+            # Generate a starting keyframe first so I2V has an anchor frame
+            fallback = upload_dir / f"{project.id}_{shot.id}.jpg"
+            render_local_atmospheric_frame(shot, fallback, project.settings.aspect_ratio, project.settings.resolution)
+            image_path = fallback
+
+    if provider == "fal_video":
+        ok, msg = await _animate_via_fal_video(shot, image_path, out_mp4)
+        return (out_mp4 if ok else None), msg
+    if provider == "replicate_video":
+        ok, msg = await _animate_via_replicate(shot, image_path, out_mp4)
+        return (out_mp4 if ok else None), msg
+
+    return None, f"Unknown video provider: {provider}"
